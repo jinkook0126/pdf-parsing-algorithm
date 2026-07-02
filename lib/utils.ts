@@ -1,0 +1,306 @@
+import { Cell, ColumnMap, Transaction } from "../types/table.js";
+
+export function groupRows(cells: Cell[], tolerance = 2): Cell[][] {
+  // 위에서 아래 순으로 정렬
+  const sorted = [...cells].sort((a, b) => b.y - a.y);
+
+  const rows: Cell[][] = [];
+
+  for (const cell of sorted) {
+    // 같은 y값의 Row 찾기
+    let row = rows.find((r) => Math.abs(r[0].y - cell.y) <= tolerance);
+
+    if (!row) {
+      row = [];
+      rows.push(row);
+    }
+
+    row.push(cell);
+  }
+
+  // 각 Row를 x 순으로 정렬
+  rows.forEach((row) => row.sort((a, b) => a.x - b.x));
+
+  // text만 반환
+  return rows;
+}
+
+function normalize(text: string): string {
+  return text.replace(/\s+/g, "");
+}
+
+export const COLUMN_DEFINITIONS = [
+  {
+    key: "transactionDate",
+    keywords: ["거래일시", "거래일자", "거래일", "일자", "날짜"],
+  },
+  {
+    key: "transactionTime",
+    keywords: ["거래시각", "거래시간", "시간", "시각"],
+  },
+  {
+    key: "amount",
+    keywords: ["거래금액", "금액", "찾으신금액", "맡기신금액"],
+  },
+  {
+    key: "transactionType",
+    keywords: ["거래구분", "구분", "입출금", "거래종류"],
+  },
+  {
+    key: "description",
+    keywords: ["거래내용", "통장적요", "적요", "사용처", "상호"],
+  },
+  {
+    key: "note",
+    keywords: ["거래기록사항", "기록사항", "적요내용", "비고", "메모", "참고"],
+  },
+] as const;
+
+const EXCLUDED_HEADER_KEYWORDS = ["거래후잔액"];
+
+const HEADER_KEYWORDS = [
+  ...COLUMN_DEFINITIONS.flatMap((column) => column.keywords),
+  "출금액",
+  "입금액",
+  ...EXCLUDED_HEADER_KEYWORDS,
+];
+
+function resolveColumnKey(normalized: string): string | undefined {
+  if (EXCLUDED_HEADER_KEYWORDS.includes(normalized)) {
+    return undefined;
+  }
+
+  if (normalized === "출금액") {
+    return "withdraw";
+  }
+
+  if (normalized === "입금액") {
+    return "deposit";
+  }
+
+  let matchedKey: string | undefined;
+  let matchedLength = 0;
+
+  for (const column of COLUMN_DEFINITIONS) {
+    for (const keyword of column.keywords) {
+      if (normalized === keyword && keyword.length > matchedLength) {
+        matchedKey = column.key;
+        matchedLength = keyword.length;
+      }
+    }
+  }
+
+  return matchedKey;
+}
+
+export function findHeaderRow(rows: Cell[][]): number {
+  let bestIndex = -1;
+  let bestScore = 0;
+
+  for (let i = 0; i < rows.length; i++) {
+    const normalizedRow = rows[i].map((cell) => normalize(cell.text));
+    const score = HEADER_KEYWORDS.filter((keyword) =>
+      normalizedRow.includes(keyword),
+    ).length;
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestIndex = i;
+    }
+  }
+
+  return bestIndex;
+}
+
+export function chunkPages<T>(pages: T[], size: number): T[][] {
+  const chunks: T[][] = [];
+
+  for (let i = 0; i < pages.length; i += size) {
+    chunks.push(pages.slice(i, i + size));
+  }
+
+  return chunks;
+}
+
+export function buildColumnMap(headerRow: Cell[]): ColumnMap {
+  const allHeaders = [...headerRow]
+    .map((cell) => ({
+      cell,
+      normalized: normalize(cell.text),
+      x: cell.x,
+    }))
+    .sort((a, b) => a.x - b.x);
+
+  const mappedHeaders = allHeaders
+    .map(({ cell, normalized, x }) => {
+      const key = resolveColumnKey(normalized);
+      if (!key) return undefined;
+
+      return {
+        key,
+        header: cell.text,
+        x,
+      };
+    })
+    .filter(Boolean) as {
+    key: string;
+    header: string;
+    x: number;
+  }[];
+
+  const map: ColumnMap = {};
+
+  for (const current of mappedHeaders) {
+    const currentIndex = allHeaders.findIndex(
+      (header) => header.x === current.x,
+    );
+    const previous = allHeaders[currentIndex - 1];
+    const next = allHeaders[currentIndex + 1];
+
+    const left = previous ? (previous.x + current.x) / 2 : -Infinity;
+    const right = next ? (current.x + next.x) / 2 : Infinity;
+
+    map[current.key] = {
+      key: current.key,
+      header: current.header,
+      left,
+      right,
+      centerX: current.x,
+    };
+  }
+
+  return map;
+}
+
+const TRANSACTION_DATE_PATTERN =
+  /^\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?:[.\-/]\d{1,2})?$/;
+const TRANSACTION_DATE_PREFIX =
+  /^\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?:[.\-/]\d{1,2})?/;
+
+export function isTransactionDate(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed || HEADER_KEYWORDS.includes(normalize(trimmed))) {
+    return false;
+  }
+  return (
+    TRANSACTION_DATE_PATTERN.test(trimmed) ||
+    TRANSACTION_DATE_PREFIX.test(trimmed)
+  );
+}
+
+export function isNewTransactionRow(
+  row: Cell[],
+  columnMap: ColumnMap,
+): boolean {
+  return row.some(
+    (cell) =>
+      findColumnByRange(cell.x, columnMap) === "transactionDate" &&
+      isTransactionDate(cell.text),
+  );
+}
+
+export function groupTransactionRows(
+  rows: Cell[][],
+  columnMap: ColumnMap,
+): Cell[][] {
+  if (!columnMap.transactionDate) {
+    return rows;
+  }
+
+  const transactions: Cell[][] = [];
+  let current: Cell[] = [];
+
+  for (const row of rows) {
+    if (isNewTransactionRow(row, columnMap)) {
+      if (current.length > 0) {
+        transactions.push(current);
+      }
+      current = [...row];
+      continue;
+    }
+
+    if (current.length > 0) {
+      current.push(...row);
+    }
+  }
+
+  if (current.length > 0) {
+    transactions.push(current);
+  }
+
+  return transactions;
+}
+
+function joinColumnCells(cells: Cell[]): string {
+  return [...cells]
+    .sort((a, b) => b.y - a.y)
+    .map((cell) => cell.text)
+    .join(" ")
+    .trim();
+}
+
+export function findColumnByRange(
+  x: number,
+  columnMap: ColumnMap,
+): string | undefined {
+  return Object.values(columnMap).find(
+    (column) => x >= column.left && x < column.right,
+  )?.key;
+}
+
+export function parseTransactionRow(
+  row: Cell[],
+  columnMap: ColumnMap,
+): Transaction {
+  const transaction: Transaction = {};
+  const byColumn: Record<string, Cell[]> = {};
+
+  for (const cell of row) {
+    const column = findColumnByRange(cell.x, columnMap);
+    if (!column) continue;
+
+    (byColumn[column] ??= []).push(cell);
+  }
+
+  for (const [column, cells] of Object.entries(byColumn)) {
+    const text = joinColumnCells(cells);
+
+    switch (column) {
+      case "transactionDate":
+        transaction.transactionDate = text;
+        break;
+
+      case "transactionTime":
+        transaction.transactionTime = text;
+        break;
+
+      case "description":
+        transaction.description = text;
+        break;
+
+      case "note":
+        transaction.note = text;
+        break;
+
+      case "transactionType":
+        transaction.transactionType = text;
+        break;
+
+      case "amount":
+        transaction.amount = text;
+        break;
+
+      case "withdraw":
+        transaction.amount = text;
+        transaction.transactionType = "출금";
+        break;
+
+      case "deposit":
+        transaction.amount = text;
+        transaction.transactionType = "입금";
+        break;
+    }
+  }
+
+  return transaction;
+}

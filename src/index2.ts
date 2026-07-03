@@ -9,6 +9,8 @@ import {
   groupRows,
   groupTransactionRows,
   parseTransactionRow,
+  trimFooterRows,
+  type PageBounds,
 } from "../lib/utils.js";
 import { fileURLToPath } from "node:url";
 
@@ -51,8 +53,24 @@ async function main() {
 
     const columnMap = buildColumnMap(headerRow);
 
-    const transactionRows = rows.slice(headerIndex + 1);
-    const groupedRows = groupTransactionRows(transactionRows, columnMap);
+    const pageBounds: PageBounds | undefined =
+      cells.length > 0
+        ? {
+            minY: Math.min(...cells.map((cell) => cell.y)),
+            maxY: Math.max(...cells.map((cell) => cell.y)),
+          }
+        : undefined;
+
+    const transactionRows = trimFooterRows(
+      rows.slice(headerIndex + 1),
+      columnMap,
+      pageBounds,
+    );
+    const groupedRows = groupTransactionRows(
+      transactionRows,
+      columnMap,
+      pageBounds,
+    );
 
     const transactions = groupedRows
       .map((row) => parseTransactionRow(row, columnMap))

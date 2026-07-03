@@ -1,5 +1,10 @@
 import { Cell, ColumnMap, Transaction } from "../types/table.js";
 
+export interface PageBounds {
+  minY: number;
+  maxY: number;
+}
+
 export function groupRows(cells: Cell[], tolerance = 2): Cell[][] {
   // 위에서 아래 순으로 정렬
   const sorted = [...cells].sort((a, b) => b.y - a.y);
@@ -58,6 +63,35 @@ export const COLUMN_DEFINITIONS = [
 
 const EXCLUDED_HEADER_KEYWORDS = ["거래후잔액"];
 
+const FOOTER_KEYWORDS = [
+  "페이지",
+  "page",
+  "조회일",
+  "조회시",
+  "조회기간",
+  "안내사항",
+  "안내문",
+  "문의전화",
+  "고객센터",
+  "금융거래",
+  "명세서",
+  "전자금융",
+  "책임",
+  "법률",
+  "copyright",
+  "총건수",
+  "합계금액",
+  "이하여백",
+  "끝.",
+];
+
+const FOOTER_PATTERNS = [
+  /^\d+\s*\/\s*\d+$/,
+  /^-\s*\d+\s*-$/,
+  /페이지\s*\d+/i,
+  /^\d+\s*페이지$/,
+];
+
 const HEADER_KEYWORDS = [
   ...COLUMN_DEFINITIONS.flatMap((column) => column.keywords),
   "출금액",
@@ -110,6 +144,70 @@ export function findHeaderRow(rows: Cell[][]): number {
   }
 
   return bestIndex;
+}
+
+function rowText(row: Cell[]): string {
+  return normalize(row.map((cell) => cell.text).join(""));
+}
+
+function isInFooterZone(row: Cell[], pageBounds: PageBounds): boolean {
+  const rowY = Math.min(...row.map((cell) => cell.y));
+  const threshold =
+    pageBounds.minY + (pageBounds.maxY - pageBounds.minY) * 0.12;
+  return rowY <= threshold;
+}
+
+export function isFooterRow(
+  row: Cell[],
+  columnMap: ColumnMap,
+  pageBounds?: PageBounds,
+): boolean {
+  if (row.length === 0) {
+    return false;
+  }
+
+  if (isNewTransactionRow(row, columnMap)) {
+    return false;
+  }
+
+  const combined = rowText(row);
+
+  if (FOOTER_KEYWORDS.some((keyword) => combined.includes(keyword))) {
+    return true;
+  }
+
+  if (
+    row.some((cell) =>
+      FOOTER_PATTERNS.some((pattern) => pattern.test(cell.text.trim())),
+    )
+  ) {
+    return true;
+  }
+
+  const hasMappedCell = row.some(
+    (cell) => findColumnByRange(cell.x, columnMap) !== undefined,
+  );
+
+  if (!hasMappedCell) {
+    return true;
+  }
+
+  if (pageBounds && isInFooterZone(row, pageBounds) && combined.length > 40) {
+    return true;
+  }
+
+  return false;
+}
+
+export function trimFooterRows(
+  rows: Cell[][],
+  columnMap: ColumnMap,
+  pageBounds?: PageBounds,
+): Cell[][] {
+  const endIndex = rows.findIndex((row) =>
+    isFooterRow(row, columnMap, pageBounds),
+  );
+  return endIndex === -1 ? rows : rows.slice(0, endIndex);
 }
 
 export function chunkPages<T>(pages: T[], size: number): T[][] {
@@ -202,6 +300,7 @@ export function isNewTransactionRow(
 export function groupTransactionRows(
   rows: Cell[][],
   columnMap: ColumnMap,
+  pageBounds?: PageBounds,
 ): Cell[][] {
   if (!columnMap.transactionDate) {
     return rows;
@@ -211,6 +310,10 @@ export function groupTransactionRows(
   let current: Cell[] = [];
 
   for (const row of rows) {
+    if (isFooterRow(row, columnMap, pageBounds)) {
+      break;
+    }
+
     if (isNewTransactionRow(row, columnMap)) {
       if (current.length > 0) {
         transactions.push(current);

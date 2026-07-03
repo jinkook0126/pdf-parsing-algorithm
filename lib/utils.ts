@@ -57,7 +57,15 @@ export const COLUMN_DEFINITIONS = [
   },
   {
     key: "note",
-    keywords: ["거래기록사항", "기록사항", "적요내용", "비고", "메모", "참고"],
+    keywords: [
+      "거래기록사항",
+      "기록사항",
+      "적요내용",
+      "비고",
+      "메모",
+      "참고",
+      "내용",
+    ],
   },
 ] as const;
 
@@ -271,9 +279,10 @@ export function buildColumnMap(headerRow: Cell[]): ColumnMap {
 }
 
 const TRANSACTION_DATE_PATTERN =
-  /^\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?:[.\-/]\d{1,2})?$/;
+  /^(?:\d{6}|\d{8}|\d{2,4}[./-]\d{1,2}[./-]\d{1,2})(?:\s+\d{1,2}:\d{2}(?::\d{2})?)?$/;
+
 const TRANSACTION_DATE_PREFIX =
-  /^\d{2,4}[.\-/]\d{1,2}[.\-/]\d{1,2}(?:[.\-/]\d{1,2})?/;
+  /^(?:\d{6}|\d{8}|\d{2,4}[./-]\d{1,2}[./-]\d{1,2})/;
 
 export function isTransactionDate(text: string): boolean {
   const trimmed = text.trim();

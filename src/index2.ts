@@ -16,8 +16,8 @@ import { fileURLToPath } from "node:url";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-const pdfPath = join(__dirname, "../lib/test1.pdf");
-// const pdfPath = join(__dirname, "../lib/zf.pdf");
+// const pdfPath = join(__dirname, "../lib/test1.pdf");
+const pdfPath = join(__dirname, "../lib/zf.pdf");
 async function main() {
   const data = new Uint8Array(readFileSync(pdfPath));
 

@@ -56,6 +56,14 @@ export const COLUMN_DEFINITIONS = [
     keywords: ["거래내용", "통장적요", "적요", "사용처", "상호"],
   },
   {
+    key: "withdraw",
+    keywords: ["출금", "출금(원)", "출금액", "찾으신금액"],
+  },
+  {
+    key: "deposit",
+    keywords: ["입금", "입금(원)", "입금액", "맡기신금액"],
+  },
+  {
     key: "note",
     keywords: [
       "거래기록사항",
@@ -102,22 +110,12 @@ const FOOTER_PATTERNS = [
 
 const HEADER_KEYWORDS = [
   ...COLUMN_DEFINITIONS.flatMap((column) => column.keywords),
-  "출금액",
-  "입금액",
   ...EXCLUDED_HEADER_KEYWORDS,
 ];
 
 function resolveColumnKey(normalized: string): string | undefined {
   if (EXCLUDED_HEADER_KEYWORDS.includes(normalized)) {
     return undefined;
-  }
-
-  if (normalized === "출금액") {
-    return "withdraw";
-  }
-
-  if (normalized === "입금액") {
-    return "deposit";
   }
 
   let matchedKey: string | undefined;

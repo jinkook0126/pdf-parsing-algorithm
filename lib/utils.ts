@@ -351,6 +351,107 @@ function joinColumnCells(cells: Cell[]): string {
     .trim();
 }
 
+function pad2(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function parseDateParts(
+  text: string,
+): { year: number; month: number; day: number } | null {
+  const trimmed = text.trim();
+
+  if (/^\d{8}$/.test(trimmed)) {
+    return {
+      year: Number.parseInt(trimmed.slice(0, 4), 10),
+      month: Number.parseInt(trimmed.slice(4, 6), 10),
+      day: Number.parseInt(trimmed.slice(6, 8), 10),
+    };
+  }
+
+  if (/^\d{6}$/.test(trimmed)) {
+    const year = 2000 + Number.parseInt(trimmed.slice(0, 2), 10);
+    return {
+      year,
+      month: Number.parseInt(trimmed.slice(2, 4), 10),
+      day: Number.parseInt(trimmed.slice(4, 6), 10),
+    };
+  }
+
+  const separated = trimmed.match(/^(\d{2,4})[./-](\d{1,2})[./-](\d{1,2})/);
+  if (!separated) {
+    return null;
+  }
+
+  let year = Number.parseInt(separated[1], 10);
+  if (year < 100) {
+    year += 2000;
+  }
+
+  return {
+    year,
+    month: Number.parseInt(separated[2], 10),
+    day: Number.parseInt(separated[3], 10),
+  };
+}
+
+function formatDatePart(text: string): string {
+  const dateOnly = text.trim().split(/\s+/)[0];
+  const parts = parseDateParts(dateOnly);
+
+  if (!parts) {
+    return text.trim();
+  }
+
+  return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`;
+}
+
+function formatTimePart(text: string): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) {
+    return undefined;
+  }
+
+  const timeMatch = trimmed.match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (!timeMatch) {
+    return undefined;
+  }
+
+  return `${pad2(Number.parseInt(timeMatch[1], 10))}:${timeMatch[2]}:${timeMatch[3] ?? "00"}`;
+}
+
+function extractEmbeddedTime(dateText: string): string | undefined {
+  const parts = dateText.trim().split(/\s+/);
+  if (parts.length < 2) {
+    return undefined;
+  }
+
+  return formatTimePart(parts.slice(1).join(" "));
+}
+
+function combineTransactionDateTime(
+  dateText?: string,
+  timeText?: string,
+): Pick<Transaction, "transactionDate" | "transactionTime"> {
+  if (!dateText?.trim()) {
+    return {};
+  }
+
+  const formattedDate = formatDatePart(dateText);
+  const formattedTime =
+    formatTimePart(timeText ?? "") ?? extractEmbeddedTime(dateText);
+
+  if (formattedTime) {
+    return {
+      transactionDate: `${formattedDate} ${formattedTime}`,
+      transactionTime: formattedTime,
+    };
+  }
+
+  return {
+    transactionDate: formattedDate,
+  };
+}
+
 export function findColumnByRange(
   x: number,
   columnMap: ColumnMap,
@@ -413,6 +514,13 @@ export function parseTransactionRow(
         break;
     }
   }
+
+  const { transactionDate, transactionTime } = combineTransactionDateTime(
+    transaction.transactionDate,
+    transaction.transactionTime,
+  );
+  transaction.transactionDate = transactionDate;
+  transaction.transactionTime = transactionTime;
 
   return transaction;
 }
